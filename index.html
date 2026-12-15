@@ -21,7 +21,7 @@ html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 -
 /* bandeau prompteur */
 #band{position:fixed;left:0;right:0;top:0;overflow:hidden;padding-top:var(--st);
   background:linear-gradient(rgba(0,0,0,var(--op)) 75%,rgba(0,0,0,0));touch-action:none}
-#roll{position:absolute;top:0;left:0;right:0;padding:0 calc(18px + var(--sr)) 0 calc(18px + var(--sl));will-change:transform;white-space:pre-wrap;font-weight:700;line-height:1.3;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+#roll{position:absolute;top:0;left:0;right:0;padding:0 calc(18px + var(--sr)) 0 calc(18px + var(--sl));will-change:transform;white-space:pre-wrap;font-weight:700;line-height:1.3;color:#fff}
 #roll.mir{transform-origin:center}
 #mark{position:absolute;left:calc(4px + var(--sl));width:0;height:0;border-style:solid;border-width:9px 0 9px 11px;border-color:transparent transparent transparent var(--rec)}
 #paused{position:absolute;right:calc(12px + var(--sr));bottom:14px;font-size:13px;font-weight:700;background:rgba(255,255,255,.18);padding:4px 10px;border-radius:99px;display:none}
@@ -29,7 +29,7 @@ html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 -
 
 /* barre du bas */
 #bar{position:fixed;left:0;right:0;bottom:0;padding:16px calc(24px + var(--sr)) calc(18px + var(--sb)) calc(24px + var(--sl));display:flex;align-items:center;justify-content:space-between;background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.55))}
-.ic{width:52px;height:52px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;display:grid;place-items:center;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.ic{width:52px;height:52px;border-radius:50%;border:0;background:rgba(40,40,40,.6);color:#fff;display:grid;place-items:center}
 .ic svg{width:26px;height:26px}
 #rec{width:78px;height:78px;border-radius:50%;border:4px solid #fff;background:transparent;display:grid;place-items:center;padding:0}
 #rec i{display:block;width:60px;height:60px;border-radius:50%;background:var(--rec);transition:all .2s}
@@ -90,7 +90,7 @@ select{width:100%;height:46px;font-size:16px;color:#fff;background:#0d0f13;borde
   <p class="note" style="font-size:16px;max-width:34em">Le texte défile en haut de l'écran, près de l'objectif, pendant que la caméra filme. Le texte n'apparaît pas dans la vidéo.</p>
   <div class="row"><button class="btn main" id="start">Activer la caméra</button></div>
   <p class="note" id="err"></p>
-  <p class="note" style="margin-top:28px">Version 2</p>
+  <p class="note" style="margin-top:28px">Version 3</p>
 </div>
 
 <!-- réglages -->
@@ -203,6 +203,71 @@ $('start').onclick = async () => {
 };
 $('flip').onclick = async () => { S.face = S.face === 'user' ? 'environment' : 'user'; save(); try { await openCam(); } catch (e) {} };
 
+// Remet un pas constant entre les images vidéo d'un MP4 fragmenté (sortie MediaRecorder de Safari).
+function fixCFR(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  const R32 = o => dv.getUint32(o), W32 = (o, v) => dv.setUint32(o, v >>> 0);
+  const typ = o => String.fromCharCode(u8[o + 4], u8[o + 5], u8[o + 6], u8[o + 7]);
+  function* boxes(s, e) {
+    let o = s;
+    while (o + 8 <= e) {
+      let size = R32(o), h = 8;
+      if (size === 1) { size = Number(dv.getBigUint64(o + 8)); h = 16; }
+      else if (size === 0) size = e - o;
+      if (size < h || o + size > e) return;
+      yield {o, h, size, t: typ(o), end: o + size};
+      o += size;
+    }
+  }
+  const find = (s, e, t) => { for (const b of boxes(s, e)) if (b.t === t) return b; return null; };
+  const moov = find(0, u8.length, 'moov'); if (!moov) return null;
+  let vid = null, ts = 0;
+  for (const trak of boxes(moov.o + moov.h, moov.end)) {
+    if (trak.t !== 'trak') continue;
+    const tkhd = find(trak.o + 8, trak.end, 'tkhd'), mdia = find(trak.o + 8, trak.end, 'mdia');
+    if (!tkhd || !mdia) continue;
+    const hdlr = find(mdia.o + 8, mdia.end, 'hdlr'), mdhd = find(mdia.o + 8, mdia.end, 'mdhd');
+    if (!hdlr || !mdhd || typ(hdlr.o + 12) !== 'vide') continue;
+    const v = u8[tkhd.o + 8]; vid = R32(tkhd.o + 8 + (v ? 20 : 12));
+    ts = R32(mdhd.o + 8 + (u8[mdhd.o + 8] ? 20 : 12));
+  }
+  if (vid == null || !ts) return null;
+  // 1re passe : recense les échantillons vidéo et leur durée totale
+  const runs = []; let n = 0, total = 0;
+  for (const moof of boxes(0, u8.length)) {
+    if (moof.t !== 'moof') continue;
+    for (const traf of boxes(moof.o + 8, moof.end)) {
+      if (traf.t !== 'traf') continue;
+      const tfhd = find(traf.o + 8, traf.end, 'tfhd'); if (!tfhd || R32(tfhd.o + 12) !== vid) continue;
+      const tf = R32(tfhd.o + 8) & 0xffffff; let p = tfhd.o + 16, defDur = 0, defDurAt = -1;
+      if (tf & 1) p += 8; if (tf & 2) p += 4; if (tf & 8) { defDur = R32(p); defDurAt = p; p += 4; }
+      const tfdt = find(traf.o + 8, traf.end, 'tfdt');
+      const fr = {tfdt, defDurAt, list: []};
+      for (const trun of boxes(traf.o + 8, traf.end)) {
+        if (trun.t !== 'trun') continue;
+        const fl = R32(trun.o + 8) & 0xffffff, cnt = R32(trun.o + 12);
+        let q = trun.o + 16; if (fl & 1) q += 4; if (fl & 4) q += 4;
+        const step = 4 * (!!(fl & 0x100) + !!(fl & 0x200) + !!(fl & 0x400) + !!(fl & 0x800));
+        for (let i = 0; i < cnt; i++, q += step) {
+          const d = fl & 0x100 ? R32(q) : defDur;
+          fr.list.push(fl & 0x100 ? q : -1); total += d; n++;
+        }
+      }
+      runs.push(fr);
+    }
+  }
+  if (n < 2) return null;
+  const dur = Math.max(1, Math.round(total / n));
+  // 2e passe : durée constante + temps de début recalculés
+  let t = 0;
+  for (const fr of runs) {
+    if (fr.tfdt) { const v = u8[fr.tfdt.o + 8]; if (v) dv.setBigUint64(fr.tfdt.o + 12, BigInt(t)); else W32(fr.tfdt.o + 12, t); }
+    if (fr.defDurAt >= 0) W32(fr.defDurAt, dur);
+    for (const q of fr.list) { if (q >= 0) W32(q, dur); t += dur; }
+  }
+  return {fps: ts / dur, frames: n};
+}
+
 /* ---------- enregistrement ---------- */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const mm = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -241,7 +306,7 @@ function makeRecorder() {
     try {
       r = o ? new MediaRecorder(stream, o) : new MediaRecorder(stream);
       r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-      r.onstop = () => { try { finish(); } catch (e) { toast('Erreur à la fin de la prise : ' + e.message); } };
+      r.onstop = () => finish().catch(e => toast('Erreur à la fin de la prise : ' + e.message));
       r.onerror = e => toast("Erreur d'enregistrement : " + (e.error?.message || e.error?.name || 'inconnue'));
       r.start(1000);
       recType = r.mimeType || o?.mimeType || '';
@@ -258,12 +323,16 @@ function stopUI() {
 function stopRec() {
   stopUI();
   if (rec && rec.state !== 'inactive') { try { rec.requestData?.(); } catch (e) {} rec.stop(); }
-  else if (rec) finish();
+  else if (rec) finish().catch(e => toast(e.message));
 }
-function finish() {
+async function finish() {
   if (!chunks.length) { toast("La prise est vide : aucune image n'a été enregistrée. Réessaie en filmant quelques secondes."); return; }
   const type = (recType || chunks[0].type || 'video/mp4').split(';')[0] || 'video/mp4';
   blob = new Blob(chunks, {type});
+  // Safari horodate les images de façon irrégulière : on remet un pas constant (sans réencoder)
+  if (type.includes('mp4')) {
+    try { const ab = await blob.arrayBuffer(); if (fixCFR(ab)) blob = new Blob([ab], {type}); } catch (e) {}
+  }
   if (outUrl) URL.revokeObjectURL(outUrl);
   outUrl = URL.createObjectURL(blob);
   $('out').src = outUrl;
