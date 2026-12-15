@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Prompteur">
+<meta name="theme-color" content="#000000">
+<title>Prompteur</title>
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Crect width='180' height='180' fill='%23111'/%3E%3Crect x='30' y='44' width='120' height='12' rx='6' fill='%23fff'/%3E%3Crect x='30' y='70' width='96' height='12' rx='6' fill='%23fff' opacity='.6'/%3E%3Ccircle cx='90' cy='126' r='22' fill='%23ff3b30'/%3E%3C/svg%3E">
+<style>
+:root{--rec:#ff3b30;--ink:#fff;--sheet:#16181d;--line:#2c3038;--mute:#9aa1ad;
+  --st:env(safe-area-inset-top);--sb:env(safe-area-inset-bottom);--sl:env(safe-area-inset-left);--sr:env(safe-area-inset-right)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+#cam.mirror{transform:scaleX(-1)}
+
+/* bandeau prompteur */
+#band{position:fixed;left:0;right:0;top:0;overflow:hidden;padding-top:var(--st);
+  background:linear-gradient(rgba(0,0,0,var(--op)) 75%,rgba(0,0,0,0));touch-action:none}
+#roll{position:absolute;top:0;left:0;right:0;padding:0 calc(18px + var(--sr)) 0 calc(18px + var(--sl));will-change:transform;white-space:pre-wrap;font-weight:700;line-height:1.3;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+#roll.mir{transform-origin:center}
+#mark{position:absolute;left:calc(4px + var(--sl));width:0;height:0;border-style:solid;border-width:9px 0 9px 11px;border-color:transparent transparent transparent var(--rec)}
+#paused{position:absolute;right:calc(12px + var(--sr));bottom:14px;font-size:13px;font-weight:700;background:rgba(255,255,255,.18);padding:4px 10px;border-radius:99px;display:none}
+#count{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:34vmin;font-weight:800;color:var(--rec);text-shadow:0 2px 20px rgba(0,0,0,.6);pointer-events:none}
+
+/* barre du bas */
+#bar{position:fixed;left:0;right:0;bottom:0;padding:16px calc(24px + var(--sr)) calc(18px + var(--sb)) calc(24px + var(--sl));display:flex;align-items:center;justify-content:space-between;background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.55))}
+.ic{width:52px;height:52px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:#fff;display:grid;place-items:center;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.ic svg{width:26px;height:26px}
+#rec{width:78px;height:78px;border-radius:50%;border:4px solid #fff;background:transparent;display:grid;place-items:center;padding:0}
+#rec i{display:block;width:60px;height:60px;border-radius:50%;background:var(--rec);transition:all .2s}
+#rec.on i{width:30px;height:30px;border-radius:7px}
+#time{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(112px + var(--sb));font:700 15px ui-monospace,Menlo,monospace;background:var(--rec);padding:3px 10px;border-radius:6px;display:none}
+#speedBox{position:fixed;right:calc(12px + var(--sr));bottom:calc(120px + var(--sb));display:none;flex-direction:column;gap:10px;align-items:center}
+#speedBox span{font-size:12px;font-weight:700;background:rgba(0,0,0,.5);padding:2px 8px;border-radius:99px}
+.rec-on #speedBox,.rec-on #time{display:flex}
+.rec-on #setBtn,.rec-on #flip{visibility:hidden}
+
+/* feuilles */
+.sheet{position:fixed;inset:0;background:var(--sheet);overflow-y:auto;-webkit-overflow-scrolling:touch;padding:calc(16px + var(--st)) calc(18px + var(--sr)) calc(28px + var(--sb)) calc(18px + var(--sl));display:none;-webkit-user-select:text;user-select:text}
+.sheet.open{display:block}
+.sheet h2{font-size:28px;margin:6px 0 4px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+label{display:block;font-weight:700;margin:18px 0 6px}
+label span{color:var(--mute);font-weight:400}
+textarea{width:100%;min-height:38vh;font:16px/1.5 inherit;font-family:inherit;color:#fff;background:#0d0f13;border:1px solid var(--line);border-radius:12px;padding:12px}
+input[type=range]{width:100%;height:40px;accent-color:var(--rec)}
+select{width:100%;height:46px;font-size:16px;color:#fff;background:#0d0f13;border:1px solid var(--line);border-radius:12px;padding:0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 18px}
+.chk{display:flex;gap:10px;align-items:center;font-weight:400;margin:14px 0 0}
+.chk input{width:22px;height:22px;accent-color:var(--rec)}
+.btn{min-height:48px;padding:0 22px;border-radius:99px;border:1px solid var(--line);background:#23262e;color:#fff;font-size:16px;font-weight:700}
+.btn.main{background:var(--rec);border-color:var(--rec)}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.note{color:var(--mute);font-size:14px;margin:10px 0 0}
+#review video{width:100%;max-height:62vh;background:#000;border-radius:12px;display:block;margin-top:10px}
+#gate{flex-direction:column;justify-content:center;align-items:flex-start}
+#gate.open{display:flex}
+#gate h1{font-size:40px;line-height:1.05;margin:0 0 10px}
+#err{color:#ff8a80}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay class="mirror"></video>
+
+<div id="band"><div id="roll"></div><div id="mark"></div><div id="paused">Pause</div></div>
+<div id="count"></div>
+<div id="time">00:00</div>
+<div id="speedBox">
+  <button class="ic" id="faster" aria-label="Plus vite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+  <span id="spd">140</span>
+  <button class="ic" id="slower" aria-label="Moins vite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+</div>
+
+<div id="bar">
+  <button class="ic" id="setBtn" aria-label="Texte et réglages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+  <button id="rec" aria-label="Enregistrer"><i></i></button>
+  <button class="ic" id="flip" aria-label="Changer de caméra"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-3l-2-3H9L7 7H4v13h16z"/><path d="M9 13a3 3 0 0 1 5-2l1 1M15 14a3 3 0 0 1-5 2l-1-1"/><path d="M15 10v2h-2M9 17v-2h2"/></svg></button>
+</div>
+
+<!-- écran d'accueil -->
+<div class="sheet open" id="gate">
+  <h1>Prompteur</h1>
+  <p class="note" style="font-size:16px;max-width:34em">Le texte défile en haut de l'écran, près de l'objectif, pendant que la caméra filme. Le texte n'apparaît pas dans la vidéo.</p>
+  <div class="row"><button class="btn main" id="start">Activer la caméra</button></div>
+  <p class="note" id="err"></p>
+</div>
+
+<!-- réglages -->
+<div class="sheet" id="settings">
+  <div class="top"><h2>Texte et réglages</h2><button class="btn main" id="done">OK</button></div>
+  <label for="txt">Ton texte</label>
+  <textarea id="txt"></textarea>
+  <div class="grid">
+    <div><label for="wpm">Vitesse <span id="wpmV"></span></label><input type="range" id="wpm" min="70" max="240" step="5"></div>
+    <div><label for="fs">Taille du texte <span id="fsV"></span></label><input type="range" id="fs" min="20" max="60" step="1"></div>
+    <div><label for="bh">Hauteur du bandeau <span id="bhV"></span></label><input type="range" id="bh" min="20" max="70" step="1"></div>
+    <div><label for="op">Opacité du fond <span id="opV"></span></label><input type="range" id="op" min="0" max="95" step="5"></div>
+    <div><label for="cd">Compte à rebours</label><select id="cd"><option value="0">Aucun</option><option value="3">3 secondes</option><option value="5">5 secondes</option></select></div>
+    <div><label for="q">Qualité</label><select id="q"><option value="1080">1080p</option><option value="720">720p</option><option value="2160">4K (si possible)</option></select></div>
+  </div>
+  <label class="chk"><input type="checkbox" id="mir"> Aperçu en miroir (caméra avant)</label>
+  <p class="note">Pendant l'enregistrement : touche le texte pour le mettre en pause, glisse pour le faire avancer ou reculer, et règle la vitesse avec + et −.</p>
+</div>
+
+<!-- relecture -->
+<div class="sheet" id="review">
+  <div class="top"><h2>Ta vidéo</h2><span class="note" id="info"></span></div>
+  <video id="out" playsinline controls></video>
+  <div class="row">
+    <button class="btn main" id="share">Enregistrer dans Photos</button>
+    <a class="btn" id="dl" style="display:inline-flex;align-items:center;text-decoration:none" download>Télécharger</a>
+    <button class="btn" id="again">Refaire une prise</button>
+  </div>
+  <p class="note">« Enregistrer dans Photos » ouvre le menu de partage d'iOS : choisis « Enregistrer la vidéo ».</p>
+</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const cam = $('cam'), band = $('band'), roll = $('roll'), mark = $('mark');
+const KEY = 'prompteur-cam-v1';
+const DEF = {t: "Salut ! Aujourd'hui je vais te montrer comment j'ai organisé mon bureau pour être deux fois plus efficace.\n\nPremier point : tout ce dont je me sers tous les jours est à portée de main. Le reste part dans un tiroir.\n\nDeuxième point : un seul écran, une seule tâche à la fois.\n\nEt toi, c'est quoi ton astuce ? Dis-le moi en commentaire.",
+  wpm: 140, fs: 30, bh: 38, op: 55, cd: 3, q: 1080, mir: true, face: 'user'};
+let S = {...DEF};
+try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+
+let stream = null, rec = null, chunks = [], recType = '', blob = null, outUrl = null;
+let pos = 0, playing = false, paused = false, last = 0, t0 = 0, timer = null, wake = null;
+
+/* ---------- prompteur ---------- */
+function render() {
+  roll.textContent = S.t;
+  roll.style.fontSize = S.fs + 'px';
+  band.style.height = `calc(${S.bh}vh + var(--st))`;
+  band.style.setProperty('--op', S.op / 100);
+  cam.classList.toggle('mirror', S.mir && S.face === 'user');
+  $('spd').textContent = S.wpm;
+  place();
+}
+const guide = () => band.clientHeight * 0.22;
+function place() {
+  const lh = S.fs * 1.3, st = parseFloat(getComputedStyle(band).paddingTop) || 0;
+  roll.style.transform = `translateY(${st + guide() - pos}px)`;
+  mark.style.top = (st + guide() + lh / 2 - 9) + 'px';
+}
+function pxPerSec() {
+  const words = S.t.trim().split(/\s+/).filter(Boolean).length || 1;
+  return roll.scrollHeight / (words / S.wpm * 60);
+}
+function frame(now) {
+  if (!playing) return;
+  const dt = Math.min(.1, (now - last) / 1000); last = now;
+  if (!paused) pos = Math.min(pos + pxPerSec() * dt, roll.scrollHeight);
+  place();
+  requestAnimationFrame(frame);
+}
+function setPaused(p) { paused = p; $('paused').style.display = p ? 'block' : 'none'; }
+
+// toucher : tap = pause, glisser = déplacer le texte
+let drag = null;
+band.addEventListener('pointerdown', e => { drag = {y: e.clientY, p: pos, moved: false}; band.setPointerCapture(e.pointerId); });
+band.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const d = drag.y - e.clientY;
+  if (Math.abs(d) > 6) drag.moved = true;
+  if (drag.moved) { pos = Math.max(0, Math.min(roll.scrollHeight, drag.p + d)); place(); }
+});
+band.addEventListener('pointerup', () => { if (drag && !drag.moved && playing) setPaused(!paused); drag = null; });
+band.addEventListener('pointercancel', () => drag = null);
+
+$('faster').onclick = () => { S.wpm = Math.min(260, S.wpm + 10); save(); render(); };
+$('slower').onclick = () => { S.wpm = Math.max(60, S.wpm - 10); save(); render(); };
+
+/* ---------- caméra ---------- */
+async function openCam() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  const H = +S.q, W = Math.round(H * 16 / 9);
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: {facingMode: S.face, width: {ideal: W}, height: {ideal: H}, frameRate: {ideal: 30}},
+    audio: {echoCancellation: true, noiseSuppression: true}
+  });
+  cam.srcObject = stream;
+  await cam.play().catch(() => {});
+  render();
+}
+$('start').onclick = async () => {
+  $('err').textContent = '';
+  if (!navigator.mediaDevices?.getUserMedia) {
+    $('err').textContent = location.protocol !== 'https:' ? 'La caméra demande une adresse en https:// (ou localhost).' : 'Ce navigateur ne donne pas accès à la caméra.';
+    return;
+  }
+  try { await openCam(); $('gate').classList.remove('open'); }
+  catch (e) { $('err').textContent = 'Accès refusé. Autorise la caméra et le micro pour ce site dans Réglages › Safari › Caméra / Micro, puis réessaie.'; }
+};
+$('flip').onclick = async () => { S.face = S.face === 'user' ? 'environment' : 'user'; save(); try { await openCam(); } catch (e) {} };
+
+/* ---------- enregistrement ---------- */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const mm = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+async function startRec() {
+  if (!stream) return;
+  const types = ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'];
+  recType = types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+  document.body.classList.add('rec-on'); $('rec').classList.add('on');
+  try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
+  pos = 0; setPaused(false); place();
+  for (let i = +S.cd; i > 0; i--) {
+    $('count').style.display = 'flex'; $('count').textContent = i;
+    await sleep(1000);
+    if (!document.body.classList.contains('rec-on')) { $('count').style.display = 'none'; return; }
+  }
+  $('count').style.display = 'none';
+  chunks = [];
+  const bps = S.q >= 2160 ? 30e6 : S.q >= 1080 ? 10e6 : 5e6;
+  rec = new MediaRecorder(stream, recType ? {mimeType: recType, videoBitsPerSecond: bps} : {videoBitsPerSecond: bps});
+  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.onstop = finish;
+  rec.start(1000);
+  t0 = performance.now();
+  timer = setInterval(() => $('time').textContent = mm((performance.now() - t0) / 1000), 250);
+  $('time').textContent = '00:00';
+  playing = true; last = performance.now(); requestAnimationFrame(frame);
+}
+function stopRec() {
+  playing = false; clearInterval(timer);
+  document.body.classList.remove('rec-on'); $('rec').classList.remove('on');
+  try { wake?.release(); } catch (e) {} wake = null;
+  if (rec && rec.state !== 'inactive') rec.stop();
+}
+function finish() {
+  const type = (rec.mimeType || recType || 'video/mp4').split(';')[0];
+  blob = new Blob(chunks, {type});
+  if (outUrl) URL.revokeObjectURL(outUrl);
+  outUrl = URL.createObjectURL(blob);
+  $('out').src = outUrl;
+  const ext = type.includes('webm') ? 'webm' : 'mp4';
+  const name = `prompteur-${new Date().toLocaleString('sv').replace(/[: ]/g, '-').slice(0, 16)}.${ext}`;
+  $('dl').href = outUrl; $('dl').download = name; blob.name = name;
+  $('info').textContent = `${(blob.size / 1e6).toFixed(1)} Mo`;
+  $('review').classList.add('open');
+  pos = 0; place();
+}
+$('rec').onclick = () => document.body.classList.contains('rec-on') ? stopRec() : startRec();
+$('share').onclick = async () => {
+  if (!blob) return;
+  const file = new File([blob], blob.name, {type: blob.type});
+  if (navigator.canShare && navigator.canShare({files: [file]})) {
+    try { await navigator.share({files: [file]}); } catch (e) {}
+  } else $('dl').click();
+};
+$('again').onclick = () => { $('review').classList.remove('open'); $('out').pause(); };
+
+/* ---------- réglages ---------- */
+const fields = {txt: 't', wpm: 'wpm', fs: 'fs', bh: 'bh', op: 'op', cd: 'cd', q: 'q'};
+function syncLabels() {
+  $('wpmV').textContent = `${S.wpm} mots/min`; $('fsV').textContent = `${S.fs} px`;
+  $('bhV').textContent = `${S.bh} %`; $('opV').textContent = `${S.op} %`;
+}
+for (const [id, k] of Object.entries(fields)) {
+  $(id).value = S[k];
+  $(id).addEventListener('input', () => { S[k] = id === 'txt' ? $(id).value : +$(id).value; save(); syncLabels(); render(); });
+}
+$('mir').checked = S.mir;
+$('mir').onchange = () => { S.mir = $('mir').checked; save(); render(); };
+let qBefore = S.q;
+$('setBtn').onclick = () => { qBefore = S.q; $('settings').classList.add('open'); };
+$('done').onclick = async () => {
+  $('settings').classList.remove('open'); pos = 0; render();
+  if (S.q !== qBefore && stream) { try { await openCam(); } catch (e) {} }
+};
+addEventListener('resize', place);
+syncLabels(); render();
+}
+</script>
+</body>
+</html>
