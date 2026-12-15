@@ -62,6 +62,7 @@ select{width:100%;height:46px;font-size:16px;color:#fff;background:#0d0f13;borde
 #gate.open{display:flex}
 #gate h1{font-size:40px;line-height:1.05;margin:0 0 10px}
 #err{color:#ff8a80}
+#toast{position:fixed;left:16px;right:16px;top:calc(40vh + var(--st));background:#2a0f0d;border:1px solid var(--rec);color:#fff;padding:12px 14px;border-radius:12px;font-size:15px;display:none;-webkit-user-select:text;user-select:text}
 </style>
 </head>
 <body>
@@ -69,6 +70,7 @@ select{width:100%;height:46px;font-size:16px;color:#fff;background:#0d0f13;borde
 
 <div id="band"><div id="roll"></div><div id="mark"></div><div id="paused">Pause</div></div>
 <div id="count"></div>
+<div id="toast" role="alert"></div>
 <div id="time">00:00</div>
 <div id="speedBox">
   <button class="ic" id="faster" aria-label="Plus vite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -88,6 +90,7 @@ select{width:100%;height:46px;font-size:16px;color:#fff;background:#0d0f13;borde
   <p class="note" style="font-size:16px;max-width:34em">Le texte défile en haut de l'écran, près de l'objectif, pendant que la caméra filme. Le texte n'apparaît pas dans la vidéo.</p>
   <div class="row"><button class="btn main" id="start">Activer la caméra</button></div>
   <p class="note" id="err"></p>
+  <p class="note" style="margin-top:28px">Version 2</p>
 </div>
 
 <!-- réglages -->
@@ -130,7 +133,7 @@ let S = {...DEF};
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 
-let stream = null, rec = null, chunks = [], recType = '', blob = null, outUrl = null;
+let outName = 'prompteur.mp4', stream = null, rec = null, chunks = [], recType = '', blob = null, outUrl = null;
 let pos = 0, playing = false, paused = false, last = 0, t0 = 0, timer = null, wake = null;
 
 /* ---------- prompteur ---------- */
@@ -206,8 +209,8 @@ const mm = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.fl
 
 async function startRec() {
   if (!stream) return;
-  const types = ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'];
-  recType = types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+  if (!window.MediaRecorder) { toast("Ce navigateur ne sait pas enregistrer la vidéo. Mets iOS à jour (14.3 ou plus)."); return; }
+  rec = null; chunks = [];
   document.body.classList.add('rec-on'); $('rec').classList.add('on');
   try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
   pos = 0; setPaused(false); place();
@@ -218,31 +221,55 @@ async function startRec() {
   }
   $('count').style.display = 'none';
   chunks = [];
-  const bps = S.q >= 2160 ? 30e6 : S.q >= 1080 ? 10e6 : 5e6;
-  rec = new MediaRecorder(stream, recType ? {mimeType: recType, videoBitsPerSecond: bps} : {videoBitsPerSecond: bps});
-  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-  rec.onstop = finish;
-  rec.start(1000);
+  rec = makeRecorder();
+  if (!rec) { stopUI(); toast("Impossible de démarrer l'enregistrement sur cet appareil. " + (lastErr || '')); return; }
   t0 = performance.now();
   timer = setInterval(() => $('time').textContent = mm((performance.now() - t0) / 1000), 250);
   $('time').textContent = '00:00';
   playing = true; last = performance.now(); requestAnimationFrame(frame);
 }
-function stopRec() {
+let lastErr = '';
+function toast(m) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 9000); }
+function makeRecorder() {
+  const bps = S.q >= 2160 ? 30e6 : S.q >= 1080 ? 10e6 : 5e6;
+  const opts = [];
+  for (const t of ['video/mp4', 'video/mp4;codecs=avc1', 'video/webm'])
+    if (MediaRecorder.isTypeSupported?.(t)) { opts.push({mimeType: t, videoBitsPerSecond: bps}, {mimeType: t}); }
+  opts.push({videoBitsPerSecond: bps}, undefined);
+  for (const o of opts) {
+    let r = null;
+    try {
+      r = o ? new MediaRecorder(stream, o) : new MediaRecorder(stream);
+      r.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      r.onstop = () => { try { finish(); } catch (e) { toast('Erreur à la fin de la prise : ' + e.message); } };
+      r.onerror = e => toast("Erreur d'enregistrement : " + (e.error?.message || e.error?.name || 'inconnue'));
+      r.start(1000);
+      recType = r.mimeType || o?.mimeType || '';
+      return r;
+    } catch (e) { lastErr = e.message || e.name; try { r && r.state !== 'inactive' && r.stop(); } catch (_) {} }
+  }
+  return null;
+}
+function stopUI() {
   playing = false; clearInterval(timer);
   document.body.classList.remove('rec-on'); $('rec').classList.remove('on');
   try { wake?.release(); } catch (e) {} wake = null;
-  if (rec && rec.state !== 'inactive') rec.stop();
+}
+function stopRec() {
+  stopUI();
+  if (rec && rec.state !== 'inactive') { try { rec.requestData?.(); } catch (e) {} rec.stop(); }
+  else if (rec) finish();
 }
 function finish() {
-  const type = (rec.mimeType || recType || 'video/mp4').split(';')[0];
+  if (!chunks.length) { toast("La prise est vide : aucune image n'a été enregistrée. Réessaie en filmant quelques secondes."); return; }
+  const type = (recType || chunks[0].type || 'video/mp4').split(';')[0] || 'video/mp4';
   blob = new Blob(chunks, {type});
   if (outUrl) URL.revokeObjectURL(outUrl);
   outUrl = URL.createObjectURL(blob);
   $('out').src = outUrl;
   const ext = type.includes('webm') ? 'webm' : 'mp4';
   const name = `prompteur-${new Date().toLocaleString('sv').replace(/[: ]/g, '-').slice(0, 16)}.${ext}`;
-  $('dl').href = outUrl; $('dl').download = name; blob.name = name;
+  $('dl').href = outUrl; $('dl').download = name; outName = name;
   $('info').textContent = `${(blob.size / 1e6).toFixed(1)} Mo`;
   $('review').classList.add('open');
   pos = 0; place();
@@ -250,7 +277,7 @@ function finish() {
 $('rec').onclick = () => document.body.classList.contains('rec-on') ? stopRec() : startRec();
 $('share').onclick = async () => {
   if (!blob) return;
-  const file = new File([blob], blob.name, {type: blob.type});
+  const file = new File([blob], outName, {type: blob.type});
   if (navigator.canShare && navigator.canShare({files: [file]})) {
     try { await navigator.share({files: [file]}); } catch (e) {}
   } else $('dl').click();
